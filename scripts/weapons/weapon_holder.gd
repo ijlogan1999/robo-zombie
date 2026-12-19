@@ -32,6 +32,17 @@ class WeaponSlot:
 ## inside the player's body and doesn't poke through walls.
 @export var view_scale := 0.4
 
+@export_group("Melee")
+## Always available, so running dry with no scrap is never a dead end (like the knife in
+## CoD Zombies). Damage keeps pace with the rounds: about two hits per normal robot.
+@export var melee_damage := 75.0
+@export var melee_round_health_share := 0.5 ## At least this share of the round's robot health.
+@export var melee_range := 2.4
+@export var melee_radius := 0.9
+@export var melee_cooldown := 0.55
+@export var melee_knockback := 9.0
+@export var melee_max_targets := 3
+
 ## The active weapon's ammo. Other slots keep theirs in `slots` while put away.
 var magazine := 0
 var reserve := 0
@@ -56,6 +67,8 @@ var _kick := 0.0
 var _flash_left := 0.0
 var _impact_marks: Array[Node3D] = []
 var _impact_mesh: SphereMesh
+var _melee_left := 0.0
+var _swing := 0.0 ## 1 at the start of a melee swing, back to 0 as the gun returns.
 
 
 func _ready() -> void:
@@ -155,6 +168,7 @@ func _physics_process(delta: float) -> void:
 		_switch_left = SWITCH_TIME
 		rotation.x = -0.9
 	_cooldown = maxf(_cooldown - delta, 0.0)
+	_melee_left = maxf(_melee_left - delta, 0.0)
 	_bloom = move_toward(_bloom, 0.0, weapon.bloom_recovery * delta)
 	_handle_switch_input()
 
@@ -165,6 +179,9 @@ func _physics_process(delta: float) -> void:
 
 	if switching:
 		_switch_left -= delta
+		return
+	if mouse_captured and Input.is_action_just_pressed("melee"):
+		melee()
 		return
 	if reloading:
 		_reload_left -= delta
@@ -183,6 +200,66 @@ func _physics_process(delta: float) -> void:
 			start_reload()
 		elif Input.is_action_just_pressed("fire"):
 			Sfx.play(&"empty")
+			if not has_any_ammo():
+				melee() # Bone dry: the trigger bashes instead, so a new player finds it.
+
+
+## True if any carried weapon has a round left.
+func has_any_ammo() -> bool:
+	_store_active_ammo()
+	for slot in slots:
+		if slot.magazine > 0 or slot.reserve > 0:
+			return true
+	return false
+
+
+func melee_damage_now() -> float:
+	var rounds := get_tree().get_first_node_in_group("round_manager") as RoundManager
+	if rounds == null or rounds.round_number < 1:
+		return melee_damage
+	return maxf(melee_damage, rounds.robot_health_for_round(rounds.round_number) * melee_round_health_share)
+
+
+## A short bash in front of the player: hurts and knocks back up to a few robots.
+## Returns how many it hit.
+func melee() -> int:
+	if _melee_left > 0.0 or _player.life != Player.Life.ALIVE:
+		return 0
+	_melee_left = melee_cooldown
+	_swing = 1.0
+	Sfx.play(&"robot_swing", -2.0)
+	Sfx.play_for_others(&"robot_swing", global_position, -4.0)
+
+	var forward := -_camera.global_transform.basis.z
+	var sphere := SphereShape3D.new()
+	sphere.radius = melee_radius
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = sphere
+	query.transform = Transform3D(Basis(), _camera.global_position + forward * (melee_range - melee_radius))
+	query.collision_mask = Layers.SHOTS
+	query.exclude = [_player.get_rid()]
+	var hits := get_world_3d().direct_space_state.intersect_shape(query, 16)
+	var damage := melee_damage_now()
+	var struck := 0
+	var seen := {}
+	for hit in hits:
+		var target: Object = hit.collider
+		if struck >= melee_max_targets or target == null or seen.has(target):
+			continue
+		seen[target] = true
+		if target is Player or not target.has_method("take_damage"):
+			continue
+		var at: Vector3 = (target as Node3D).global_position + Vector3.UP
+		var killed: bool = target.take_damage(damage, at, _player)
+		if target.has_method("shove"):
+			var push := (target as Node3D).global_position - _player.global_position
+			push.y = 0.0
+			target.shove(push.normalized() * melee_knockback)
+		hit_confirmed.emit(killed)
+		struck += 1
+	if struck > 0:
+		Sfx.play(&"hit", -6.0)
+	return struck
 
 
 func _handle_switch_input() -> void:
@@ -204,10 +281,14 @@ func _process(delta: float) -> void:
 	_kick = move_toward(_kick, 0.0, 0.5 * delta)
 	# Teammates' guns are seen from outside, so they stay full size.
 	var size := view_scale if is_multiplayer_authority() else 1.0
-	position = (weapon.hip_position.lerp(weapon.ads_position, aim_blend) + Vector3(0.0, 0.0, _kick)) * size
+	_swing = move_toward(_swing, 0.0, delta / 0.3)
+	var bash := sin(_swing * PI) # Melee: the gun jabs forward and across, then comes back.
+	position = (weapon.hip_position.lerp(weapon.ads_position, aim_blend) + Vector3(0.0, 0.0, _kick)
+			+ Vector3(-0.25, 0.05, -0.35) * bash) * size
 	scale = Vector3.ONE * size
 	var reload_dip := -0.6 if reloading else 0.0
 	rotation.x = lerpf(rotation.x, reload_dip, 10.0 * delta)
+	rotation.z = 0.9 * bash
 
 	if _flash:
 		_flash_left -= delta

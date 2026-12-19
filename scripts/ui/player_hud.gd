@@ -82,6 +82,8 @@ func _on_ammo_changed(magazine: int, reserve: int) -> void:
 	var weapon := _weapons.weapon
 	_weapon_name.text = weapon.display_name if weapon else ""
 	_ammo.text = "%d / %d" % [magazine, reserve]
+	if magazine == 0 and reserve == 0:
+		_ammo.text += "   [V] Melee" # Out of rounds: say how to keep fighting.
 	var low := weapon != null and magazine <= weapon.magazine_size / 4
 	_ammo.modulate = LOW_AMMO_COLOR if low else Color.WHITE
 
