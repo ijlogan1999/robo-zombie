@@ -64,18 +64,22 @@ func _ready() -> void:
 	check(missing.is_empty(), "every egg station is built %s" % str(missing))
 	check(lost.is_empty(), "and each one sits inside a section's rooms %s" % str(lost))
 
-	# The on-screen tracker.
+	# The on-screen tracker and free scrap are testing aids: off until F3.
 	check(chain.next_step().contains("3 fuses (0/3)"), "the tracker starts at the fuses")
+	var hud := player.get_node("HUD")
 	var hud_step: Label = player.get_node("HUD/EggStep")
-	await get_tree().create_timer(0.3).timeout
-	check(hud_step.text.begins_with("EGG NEXT: Heap"), "and it's on screen: %s" % hud_step.text)
-
-	# F2 gives scrap (testing aid).
+	var debug_label: Label = player.get_node("HUD/Debug")
+	DevTools.enabled = false
 	var scrap_before := player.scrap
-	var f2 := InputEventKey.new()
-	f2.pressed = true
-	f2.physical_keycode = KEY_F2
-	player.get_node("HUD")._unhandled_input(f2)
+	hud._unhandled_input(_key(KEY_F2))
+	await get_tree().create_timer(0.3).timeout
+	check(not hud_step.visible and not debug_label.visible, "testing aids are hidden in normal play")
+	check(player.scrap == scrap_before, "and F2 gives nothing while they're off")
+	hud._unhandled_input(_key(KEY_F3))
+	await get_tree().create_timer(0.3).timeout
+	check(DevTools.enabled and debug_label.visible, "F3 turns testing aids on")
+	check(hud_step.visible and hud_step.text.begins_with("EGG NEXT: Heap"), "and the tracker is on screen: %s" % hud_step.text)
+	hud._unhandled_input(_key(KEY_F2))
 	check(player.scrap == scrap_before + 5000, "F2 gives you 5000 scrap for testing")
 
 	# 1. Fuses and the radio.
@@ -174,3 +178,10 @@ func _ready() -> void:
 
 	print("\n%d/%d checks passed" % [checks - fails, checks])
 	get_tree().quit(1 if fails else 0)
+
+
+func _key(code: Key) -> InputEventKey:
+	var key := InputEventKey.new()
+	key.pressed = true
+	key.physical_keycode = code
+	return key

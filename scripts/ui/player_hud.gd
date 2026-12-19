@@ -32,6 +32,7 @@ var _refused_left := 0.0
 
 var _egg_step: Label
 var _egg_left := 0.0
+var _egg_shown := true ## F1, while testing aids are on.
 
 
 func _ready() -> void:
@@ -161,7 +162,7 @@ func _on_hit_confirmed(killed: bool) -> void:
 	_hit_marker.modulate = LOW_AMMO_COLOR if killed else Color.WHITE
 
 
-# --- Testing aids: Easter egg tracker (F1 hides it) and free scrap (F2) ---------------------------------------
+# --- Testing aids (see DevTools): F3 turns them on, then F1 hides the egg tracker, F2 gives scrap ---------------
 
 func _build_egg_tracker() -> void:
 	_egg_step = Label.new()
@@ -177,6 +178,9 @@ func _build_egg_tracker() -> void:
 
 
 func _update_egg_tracker(delta: float) -> void:
+	_egg_step.visible = DevTools.enabled and _egg_shown
+	if not _egg_step.visible:
+		return
 	_egg_left -= delta
 	if _egg_left > 0.0:
 		return
@@ -185,13 +189,21 @@ func _update_egg_tracker(delta: float) -> void:
 	_egg_step.text = "EGG NEXT: " + chain.next_step() if chain else ""
 
 
-## Testing keys: F1 hides the egg tracker, F2 gives this player 5000 scrap.
+## Testing keys: F3 turns testing aids on or off. While on, F1 hides the egg tracker and
+## F2 gives this player 5000 scrap.
 func _unhandled_input(event: InputEvent) -> void:
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
+	if event.physical_keycode == KEY_F3:
+		DevTools.toggle()
+		_status.text = "Testing aids on (F1 egg tracker, F2 scrap)" if DevTools.enabled else "Testing aids off"
+		_status_left = STATUS_TIME
+		return
+	if not DevTools.enabled:
+		return
 	match event.physical_keycode:
 		KEY_F1:
-			_egg_step.visible = not _egg_step.visible
+			_egg_shown = not _egg_shown
 		KEY_F2:
 			if _player.is_multiplayer_authority():
 				_player.add_scrap(5000)

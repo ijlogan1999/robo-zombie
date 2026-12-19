@@ -144,6 +144,17 @@ func _physics_process(delta: float) -> void:
 	move_and_slide()
 
 
+## False when the navmesh has no path to the current target (another section, a ledge
+## it can't climb). The round manager uses this to find stranded robots.
+func can_reach_target() -> bool:
+	if target == null:
+		return true
+	if _agent.is_navigation_finished():
+		return true
+	# Loose on purpose: a player mid-jump or on a crate is still "reachable".
+	return _agent.get_final_position().distance_to(_agent.target_position) <= 3.0
+
+
 ## A push away from robots that are too close, so a crowd spreads out instead of
 ## stacking up and shoving each other along the same path.
 func _separation() -> Vector3:

@@ -178,6 +178,7 @@ func _physics_process(delta: float) -> void:
 	_resolve_state(input_dir)
 	_update_body_height(delta)
 	_update_camera(delta)
+	_debug_label.visible = DevTools.enabled
 	_debug_label.text = "%s   %.1f m/s" % [State.keys()[state], _horizontal_velocity().length()]
 	_send_state()
 
@@ -631,6 +632,7 @@ func _downed_process(delta: float) -> void:
 	_head.position.y = move_toward(_head.position.y, downed_eye_height, 3.0 * delta)
 	_camera.rotation.z = lerpf(_camera.rotation.z, 0.35, 4.0 * delta)
 	_camera.fov = lerpf(_camera.fov, base_fov, 8.0 * delta)
+	_debug_label.visible = DevTools.enabled
 	_debug_label.text = Life.keys()[life]
 
 	if life == Life.DOWNED:
