@@ -42,6 +42,7 @@ var _eye_material: StandardMaterial3D
 var docile := false
 var wander_points: Array[Node3D] = []
 var _wander_to: Node3D
+var _shove := Vector3.ZERO ## Knockback from a melee hit, fading out.
 
 @onready var health: HealthComponent = $HealthComponent
 @onready var _agent: NavigationAgent3D = $NavigationAgent3D
@@ -141,7 +142,41 @@ func _physics_process(delta: float) -> void:
 		_set_horizontal_velocity(Vector3.ZERO)
 
 	_face(flat_to_target, delta)
+	velocity += _shove
 	move_and_slide()
+	velocity -= _shove
+	_shove = _shove.move_toward(Vector3.ZERO, 30.0 * delta)
+
+
+## A melee hit: knocks the robot back and interrupts a swing it was winding up.
+## Other players' shoves are passed to the host, whose robots are the real ones.
+func shove(push: Vector3) -> void:
+	if not multiplayer.is_server():
+		_net_shove.rpc_id(1, push)
+		return
+	if health.dead:
+		return
+	_shove = Vector3(push.x, 0.0, push.z)
+	if _windup_left >= 0.0:
+		_windup_left = -1.0
+		_cooldown_left = attack_cooldown * 0.5
+		_eye_material.emission_energy_multiplier = 1.5
+
+
+@rpc("any_peer", "reliable")
+func _net_shove(push: Vector3) -> void:
+	shove(push)
+
+
+## False when the navmesh has no path to the current target (another section, a ledge
+## it can't climb). The round manager uses this to find stranded robots.
+func can_reach_target() -> bool:
+	if target == null:
+		return true
+	if _agent.is_navigation_finished():
+		return true
+	# Loose on purpose: a player mid-jump or on a crate is still "reachable".
+	return _agent.get_final_position().distance_to(_agent.target_position) <= 3.0
 
 
 ## A push away from robots that are too close, so a crowd spreads out instead of

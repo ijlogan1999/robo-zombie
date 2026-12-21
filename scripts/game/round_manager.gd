@@ -43,6 +43,14 @@ signal announced(text: String) ## A banner for everyone: boss fights, Easter egg
 @export var speed_added_per_round := 0.25
 @export var max_robot_speed := 7.0
 
+@export_group("Stranded robots")
+## A round's robot that can't reach any player this long (left behind in another section,
+## on the far side of a one-way chute, fallen out of the level) is taken away and spawns
+## again near the players, like the last zombie of a round respawning in CoD Zombies.
+@export var stranded_time := 8.0
+@export var stranded_distance := 150.0 ## Further than this from every player counts as stranded.
+@export var stranded_check_interval := 1.0
+
 @export_group("Rewards")
 @export var round_end_heal_fraction := 0.25 ## Share of max health restored when a round ends.
 
@@ -59,6 +67,10 @@ var _alive := 0
 var _spawn_left := 0.0
 var _client_remaining := 0 ## What the host last said, on other players' games.
 var _holds := {} ## Things pausing the rounds (a boss fight, a gauntlet): no spawns, no Warden.
+var _round_robots: Array = [] ## This round's robots (not boss adds or office staff).
+var _stranded_for := {} ## Robot instance id -> seconds it has been unable to reach anyone.
+var _stranded_check_left := 0.0
+var no_spawn_points := false ## True while robots are queued but no spawn point near players is live.
 
 
 func _ready() -> void:
@@ -193,6 +205,10 @@ func _physics_process(delta: float) -> void:
 				if _spawn_left <= 0.0:
 					_spawn_left = spawn_interval
 					_spawn_robot()
+			_stranded_check_left -= delta
+			if _stranded_check_left <= 0.0:
+				_stranded_check_left = stranded_check_interval
+				_check_stranded(stranded_check_interval)
 
 
 func _start_next_round() -> void:
@@ -201,6 +217,8 @@ func _start_next_round() -> void:
 		warden = null
 	round_number += 1
 	phase = Phase.ROUND
+	_round_robots.clear()
+	_stranded_for.clear()
 	_to_spawn = robots_for_round(round_number)
 	_spawn_left = 0.0
 	round_started.emit(round_number)
@@ -225,8 +243,10 @@ func _summon_warden() -> void:
 
 func _spawn_robot() -> void:
 	var point := _pick_spawn_point()
+	# No live spawn point near the players (calm Accounting, say): the queue waits until
+	# they move somewhere robots can come from. Stranded robots requeue, so this can't lock.
+	no_spawn_points = point == null
 	if point == null:
-		push_warning("RoundManager: no spawn points in group '%s'" % spawn_group)
 		return
 	var section := Section.containing(point)
 	var extra: Array[SpawnEntry] = section.spawn_table if section else ([] as Array[SpawnEntry])
@@ -245,9 +265,54 @@ func _spawn_one(scene: PackedScene, at: Vector3) -> Robot:
 	robot.position = at # Set before adding so co-op copies spawn in the right place.
 	_spawn_parent().add_child(robot, true)
 	robot.died.connect(_on_robot_died)
+	_round_robots.append(robot)
 	_to_spawn -= 1
 	_alive += 1
 	return robot
+
+
+## Takes away robots that have been unable to reach any player for `stranded_time` and
+## puts them back in the queue, so they spawn again near the players.
+func _check_stranded(step: float) -> void:
+	var players: Array[Node3D] = []
+	for player: Node3D in get_tree().get_nodes_in_group("players"):
+		if not player.has_method("is_targetable") or player.is_targetable():
+			players.append(player)
+	if players.is_empty():
+		return # Everyone's down: nobody to be stranded from.
+	_round_robots = _round_robots.filter(func(r: Variant) -> bool:
+		return is_instance_valid(r) and not r.is_queued_for_deletion() and not r.health.dead)
+	var still_stranded := {}
+	for robot: Robot in _round_robots.duplicate():
+		if not is_stranded(robot, players):
+			continue
+		var id := robot.get_instance_id()
+		still_stranded[id] = _stranded_for.get(id, 0.0) + step
+		if still_stranded[id] >= stranded_time:
+			still_stranded.erase(id)
+			_requeue(robot)
+	_stranded_for = still_stranded
+
+
+## True when the robot is too far from every player, or its navmesh has no path to the
+## one it's chasing (each section is its own navmesh, so a robot can't follow a teleport).
+func is_stranded(robot: Robot, players: Array[Node3D]) -> bool:
+	if robot.docile or robot.is_frozen():
+		return false
+	var nearest := INF
+	for player in players:
+		nearest = minf(nearest, robot.global_position.distance_to(player.global_position))
+	if nearest > stranded_distance:
+		return true
+	return robot.target != null and not robot.can_reach_target()
+
+
+func _requeue(robot: Robot) -> void:
+	_round_robots.erase(robot)
+	robot.died.disconnect(_on_robot_died)
+	robot.queue_free()
+	_alive -= 1
+	_to_spawn += 1
 
 
 ## A boss's add: a robot that doesn't count toward the round (host only).

@@ -36,6 +36,11 @@ func _process(delta: float) -> void:
 		RoundManager.Phase.BREAK:
 			if _rounds.round_number > 0:
 				_remaining_label.text = "Break: press the NEXT ROUND button"
+		RoundManager.Phase.ROUND:
+			if _rounds.no_spawn_points:
+				_remaining_label.text = "Robots left: %d  (paused: none can reach you here)" % _rounds.remaining()
+			else:
+				_remaining_label.text = "Robots left: %d" % _rounds.remaining()
 		RoundManager.Phase.COUNTDOWN:
 			_remaining_label.text = "Round %d in %d" % [_rounds.round_number + 1, ceili(_rounds.countdown_left)]
 
